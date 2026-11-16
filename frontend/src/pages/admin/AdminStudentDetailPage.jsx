@@ -10,7 +10,7 @@ import { drawProfileHeader, imageUrlToCoverDataUrl, THEME } from '../../utils/pd
 import { downloadStudentIdCard } from '../../utils/idCard'
 import { getNextClass } from '../../constants/admin'
 import StudentResultsPanel from '../../components/admin/StudentResultsPanel'
-import { drawAdmitCard, getAdmitCardLayout, loadInstitutionAssets, loadStudentPhoto, PAGE_MARGIN } from '../../utils/admitCard'
+import { drawAdmitCard, getAdmitCardLayout, loadInstitutionAssets, loadStudentPhoto, PAGE_MARGIN, prepareAdmitCardFonts } from '../../utils/admitCard'
 
 const emptyPaymentForm = { title: '', amount: '' }
 
@@ -216,6 +216,7 @@ function AdminStudentDetailPage() {
     setGenerating('admit')
     try {
       const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+      await prepareAdmitCardFonts()
       const { width, scale } = getAdmitCardLayout(doc, studentSubjects)
 
       const [assets, studentPhotoDataUrl] = await Promise.all([

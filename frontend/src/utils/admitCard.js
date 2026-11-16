@@ -1,3 +1,4 @@
+import { loadBengaliFont, renderBengaliLine, wrapBengali } from './bengaliText'
 import { getMadrasaName } from './institution'
 import { formatDateDMY } from './schedule'
 import { THEME, fitContain, imageUrlToCoverDataUrl, imageUrlToOpaqueDataUrl } from './pdf'
@@ -41,13 +42,14 @@ function getColWidths(tableWidth) {
   }
 }
 
-function getSubjectLines(doc, subjects, width) {
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(8)
+// Subject names are printed in Bengali (stored in `name`); call before getAdmitCardLayout / drawAdmitCard.
+export const prepareAdmitCardFonts = loadBengaliFont
+
+function getSubjectLines(subjects, width) {
   const tableWidth = width - GAP * 2 - 6
   const subjectColWidth = getColWidths(tableWidth).subject
   const maxTextWidth = subjectColWidth - 3
-  return subjects.map((subject) => doc.splitTextToSize(subject.labelEn || subject.name, maxTextWidth))
+  return subjects.map((subject) => wrapBengali(subject.name, maxTextWidth))
 }
 
 function getSubjectRowHeight(lineCount) {
@@ -55,7 +57,7 @@ function getSubjectRowHeight(lineCount) {
 }
 
 export function admitCardNaturalHeight(doc, subjects, width) {
-  const subjectsHeight = getSubjectLines(doc, subjects, width).reduce(
+  const subjectsHeight = getSubjectLines(subjects, width).reduce(
     (sum, lines) => sum + getSubjectRowHeight(lines.length),
     0,
   )
@@ -118,7 +120,7 @@ export function sortSubjectsBySchedule(subjects, scheduleBySubject) {
 
 export function drawAdmitCard(doc, { x, y, width, scale, assets, studentPhotoDataUrl, student, examInfo, subjects: unsortedSubjects, scheduleBySubject }) {
   const subjects = sortSubjectsBySchedule(unsortedSubjects, scheduleBySubject)
-  const subjectLines = getSubjectLines(doc, subjects, width)
+  const subjectLines = getSubjectLines(subjects, width)
   const height = admitCardNaturalHeight(doc, subjects, width) * scale
   const s = (value) => value * scale
 
@@ -245,9 +247,24 @@ export function drawAdmitCard(doc, { x, y, width, scale, assets, studentPhotoDat
     doc.setFontSize(s(8))
     keys.forEach((key, i) => {
       doc.rect(colX, subjectRowY, colWidths[key], rowHeight)
-      const align = key === 'subject' ? 'left' : 'center'
-      const textX = align === 'left' ? colX + s(1.5) : colX + colWidths[key] / 2
-      doc.text(values[i], textX, subjectRowY + s(4), { align })
+      if (key === 'subject') {
+        values[i].forEach((line, lineIndex) => {
+          const image = renderBengaliLine(line, THEME.ink)
+          const baselineY = subjectRowY + s(4) + lineIndex * s(SUBJECT_LINE_HEIGHT)
+          doc.addImage(
+            image.dataUrl,
+            'PNG',
+            colX + s(1.5),
+            baselineY - s(image.baselineMm),
+            s(image.widthMm),
+            s(image.heightMm),
+            image.key,
+            'FAST',
+          )
+        })
+      } else {
+        doc.text(values[i], colX + colWidths[key] / 2, subjectRowY + s(4), { align: 'center' })
+      }
       colX += colWidths[key]
     })
     subjectRowY += rowHeight

@@ -11,6 +11,7 @@ import {
   loadInstitutionAssets,
   loadStudentPhoto,
   PAGE_MARGIN,
+  prepareAdmitCardFonts,
 } from '../../utils/admitCard'
 
 function AdminAdmitCardsPage() {
@@ -54,6 +55,7 @@ function AdminAdmitCardsPage() {
     setGenerating(true)
     try {
       const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+      await prepareAdmitCardFonts()
       const { pageWidth, width, slotHeight, scale } = getAdmitCardLayout(doc, classSubjects)
 
       const assets = await loadInstitutionAssets(settings)
