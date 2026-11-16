@@ -1,4 +1,5 @@
 import { getMadrasaName } from './institution'
+import { formatDateDMY } from './schedule'
 import { THEME, fitContain, imageUrlToCoverDataUrl, imageUrlToOpaqueDataUrl } from './pdf'
 
 const HEADER_HEIGHT = 30
@@ -99,7 +100,24 @@ export async function loadStudentPhoto(student) {
   }
 }
 
-export function drawAdmitCard(doc, { x, y, width, scale, assets, studentPhotoDataUrl, student, examInfo, subjects, scheduleBySubject }) {
+// Earliest exam first (date, then time, both stored as sortable ISO / 24h strings); subjects with no date go last.
+export function sortSubjectsBySchedule(subjects, scheduleBySubject) {
+  const key = (subject) => {
+    const { date, time } = scheduleBySubject[subject.name] || {}
+    return date ? `${date} ${time || ''}` : null
+  }
+  return [...subjects].sort((a, b) => {
+    const keyA = key(a)
+    const keyB = key(b)
+    if (keyA === keyB) return 0
+    if (keyA === null) return 1
+    if (keyB === null) return -1
+    return keyA < keyB ? -1 : 1
+  })
+}
+
+export function drawAdmitCard(doc, { x, y, width, scale, assets, studentPhotoDataUrl, student, examInfo, subjects: unsortedSubjects, scheduleBySubject }) {
+  const subjects = sortSubjectsBySchedule(unsortedSubjects, scheduleBySubject)
   const subjectLines = getSubjectLines(doc, subjects, width)
   const height = admitCardNaturalHeight(doc, subjects, width) * scale
   const s = (value) => value * scale
@@ -220,7 +238,7 @@ export function drawAdmitCard(doc, { x, y, width, scale, assets, studentPhotoDat
     const lines = subjectLines[index]
     const rowHeight = s(getSubjectRowHeight(lines.length))
     const schedule = scheduleBySubject[subject.name] || {}
-    const values = [String(index + 1), subject.code || '', lines, schedule.date || '', schedule.time || '']
+    const values = [String(index + 1), subject.code || '', lines, formatDateDMY(schedule.date), schedule.time || '']
     const keys = ['serial', 'code', 'subject', 'date', 'time']
 
     colX = tableX
@@ -251,8 +269,8 @@ export function drawAdmitCard(doc, { x, y, width, scale, assets, studentPhotoDat
     doc.text(label, lineX + sigLineWidth / 2, sigY + s(4), { align: 'center' })
   }
 
-  drawSignature(assets.principalSign, LABELS.principal, x + s(GAP) + s(6))
-  drawSignature(assets.examControllerSign, LABELS.examController, x + width - s(GAP) - s(6) - sigLineWidth)
+  drawSignature(assets.examControllerSign, LABELS.examController, x + s(GAP) + s(6))
+  drawSignature(assets.principalSign, LABELS.principal, x + width - s(GAP) - s(6) - sigLineWidth)
 }
 
 export function drawCuttingLine(doc, y, pageWidth) {

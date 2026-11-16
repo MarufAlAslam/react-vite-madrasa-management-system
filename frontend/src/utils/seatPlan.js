@@ -12,6 +12,11 @@ const ROWS = Math.floor((PAGE_HEIGHT - MARGIN * 2 + GUTTER) / (CARD_HEIGHT + GUT
 const PHOTO_WIDTH = 28
 const PHOTO_HEIGHT = 30
 const PADDING = 3
+const MAX_FONT_SIZE = 11.5
+const MIN_FONT_SIZE = 8
+const FIRST_BASELINE = 8
+const ROW_GAP = 1.6
+const BOTTOM_PADDING = 3
 
 function drawCard(doc, x, y, student, photo) {
   doc.setDrawColor(...THEME.green)
@@ -28,19 +33,41 @@ function drawCard(doc, x, y, student, photo) {
   const textWidth = CARD_WIDTH - (textX - x) - PADDING
   const className = student.section ? `${student.className} (${student.section})` : student.className
 
-  doc.setFontSize(8.5)
   doc.setTextColor(...THEME.ink)
-  let lineY = y + 8
-  ;[
+  const rows = [
     ['Name', student.name],
     ['Father', student.fatherName],
     ['Roll', student.roll],
     ['Class', className],
-  ].forEach(([label, value]) => {
-    const lines = doc.splitTextToSize(`${label}: ${value || '-'}`, textWidth)
-    doc.setFont('helvetica', label === 'Name' ? 'bold' : 'normal')
+  ]
+
+  // All four lines share one font size: the largest that still fits in the card (long names wrap to two lines).
+  const lineHeight = (size) => size * 0.42
+  const layout = (size) => {
+    doc.setFontSize(size)
+    const wrapped = rows.map(([label, value]) => {
+      doc.setFont('helvetica', label === 'Name' ? 'bold' : 'normal')
+      return doc.splitTextToSize(`${label}: ${value || '-'}`, textWidth)
+    })
+    const lastBaseline =
+      y + FIRST_BASELINE + wrapped.slice(0, -1).reduce((sum, lines) => sum + lines.length * lineHeight(size) + ROW_GAP, 0) +
+      (wrapped[wrapped.length - 1].length - 1) * lineHeight(size)
+    return { wrapped, fits: lastBaseline <= y + CARD_HEIGHT - BOTTOM_PADDING }
+  }
+
+  let fontSize = MAX_FONT_SIZE
+  let { wrapped, fits } = layout(fontSize)
+  while (!fits && fontSize > MIN_FONT_SIZE) {
+    fontSize -= 0.5
+    ;({ wrapped, fits } = layout(fontSize))
+  }
+
+  doc.setFontSize(fontSize)
+  let lineY = y + FIRST_BASELINE
+  wrapped.forEach((lines, index) => {
+    doc.setFont('helvetica', rows[index][0] === 'Name' ? 'bold' : 'normal')
     doc.text(lines, textX, lineY)
-    lineY += lines.length * 3.6 + 1.6
+    lineY += lines.length * lineHeight(fontSize) + ROW_GAP
   })
 }
 
