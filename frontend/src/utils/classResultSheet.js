@@ -10,8 +10,14 @@ export function ordinal(n) {
   return `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th'}`
 }
 
+// Merit order, best first: fewest failed subjects, then highest total, then highest GPA.
+// Students equal on every criterion share a position.
+function compareMerit(a, b) {
+  return a.failedCount - b.failedCount || b.total - a.total || b.gpaPoints - a.gpaPoints
+}
+
 // One row per student in the class. Students are ranked by fewest failed subjects, then by total marks
-// (equal failed count and total share a merit position). Students without results for the exam go last, unranked.
+// (equal on all of these share a merit position). Students without results for the exam go last, unranked.
 export function buildClassResultRows({ students, results, examName }) {
   const rows = students.map((student) => {
     const entries = results.filter((result) => result.studentId === student.id && result.examName === examName)
@@ -20,13 +26,15 @@ export function buildClassResultRows({ students, results, examName }) {
     const failedSubjects = new Set(entries.filter((entry) => entry.grade === 'F').map((entry) => entry.subject))
     const failedCount = entries.filter((entry) => entry.grade === 'F').length
     // Failing any subject means no GPA: it is shown as 'F'.
+    // Numeric GPA used only as a tie-breaker (a failed student still shows 'F' as their GPA).
+    const gpaPoints = entries.length ? computeGPA(entries.map((entry) => entry.grade)) : 0
     const gpa = !entries.length ? null : failedCount > 0 ? 'F' : computeGPA(entries.map((entry) => entry.grade))
-    return { student, marksBySubject, total, gpa, failedCount, failedSubjects, hasResult: entries.length > 0, position: null }
+    return { student, marksBySubject, total, gpa, gpaPoints, failedCount, failedSubjects, hasResult: entries.length > 0, position: null }
   })
 
-  const ranked = rows.filter((row) => row.hasResult).sort((a, b) => a.failedCount - b.failedCount || b.total - a.total || Number(a.student.roll) - Number(b.student.roll))
+  const ranked = rows.filter((row) => row.hasResult).sort((a, b) => compareMerit(a, b) || Number(a.student.roll) - Number(b.student.roll))
   ranked.forEach((row, index) => {
-    row.position = index > 0 && row.total === ranked[index - 1].total && row.failedCount === ranked[index - 1].failedCount ? ranked[index - 1].position : index + 1
+    row.position = index > 0 && compareMerit(row, ranked[index - 1]) === 0 ? ranked[index - 1].position : index + 1
   })
 
   const unranked = rows.filter((row) => !row.hasResult).sort((a, b) => Number(a.student.roll) - Number(b.student.roll))
