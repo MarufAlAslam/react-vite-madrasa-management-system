@@ -72,6 +72,37 @@ export async function imageUrlToOpaqueDataUrl(url, maxDimension = 800) {
   return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), aspectRatio: width / height }
 }
 
+// Like imageUrlToOpaqueDataUrl but for a signature: the (near-)white paper background is made transparent so
+// only the ink is drawn. Returns a PNG; pixels fade from opaque (dark) to transparent (white) by lightness.
+export async function imageUrlToInkDataUrl(url, maxDimension = 800) {
+  const response = await fetch(url)
+  const blob = await response.blob()
+  const bitmap = await createImageBitmap(blob)
+
+  const scale = Math.min(maxDimension / bitmap.width, maxDimension / bitmap.height, 1)
+  const width = Math.round(bitmap.width * scale)
+  const height = Math.round(bitmap.height * scale)
+
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(bitmap, 0, 0, width, height)
+
+  const image = ctx.getImageData(0, 0, width, height)
+  const { data } = image
+  const WHITE_FROM = 235 // lighter than this fades out
+  const INK_UNTIL = 150 // darker than this stays fully opaque
+  for (let i = 0; i < data.length; i += 4) {
+    const lightness = Math.min(data[i], data[i + 1], data[i + 2])
+    const keep = Math.min(1, Math.max(0, (WHITE_FROM - lightness) / (WHITE_FROM - INK_UNTIL)))
+    data[i + 3] = Math.round(data[i + 3] * keep)
+  }
+  ctx.putImageData(image, 0, 0)
+
+  return { dataUrl: canvas.toDataURL('image/png'), aspectRatio: width / height }
+}
+
 export function fitContain(aspectRatio, boxWidth, boxHeight) {
   let width = boxWidth
   let height = boxWidth / aspectRatio

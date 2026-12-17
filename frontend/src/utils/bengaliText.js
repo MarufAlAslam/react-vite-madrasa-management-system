@@ -74,3 +74,28 @@ export function renderBengaliLine(text, [r, g, b]) {
   imageCache.set(key, image)
   return image
 }
+
+const rotatedCache = new Map()
+
+// The same line turned 90° counter-clockwise (reads bottom to top), for vertical table headings.
+export function renderBengaliLineRotated(text, color) {
+  const key = `rot|${color.join(',')}|${text}`
+  if (rotatedCache.has(key)) return rotatedCache.get(key)
+
+  const measure = getContext()
+  const widthPx = Math.ceil(measure.measureText(text).width) + 2
+  const rotated = document.createElement('canvas')
+  rotated.width = Math.ceil(IMAGE_HEIGHT_PX)
+  rotated.height = widthPx
+  const ctx = rotated.getContext('2d')
+  ctx.font = `${FONT_PX}px ${FONT_FAMILY}`
+  ctx.fillStyle = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
+  ctx.textBaseline = 'alphabetic'
+  ctx.translate(0, widthPx)
+  ctx.rotate(-Math.PI / 2)
+  ctx.fillText(text, 1, BASELINE_PX)
+
+  const image = { key, dataUrl: rotated.toDataURL('image/png'), widthMm: rotated.width / PX_PER_MM, heightMm: widthPx / PX_PER_MM }
+  rotatedCache.set(key, image)
+  return image
+}

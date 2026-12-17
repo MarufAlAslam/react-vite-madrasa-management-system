@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { computeGPA } from './grade'
+import { renderBengaliLineRotated } from './bengaliText'
 import { THEME, drawDoubleBorder } from './pdf'
 
 export function ordinal(n) {
@@ -9,24 +10,40 @@ export function ordinal(n) {
   return `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th'}`
 }
 
-// One row per student in the class. Students are ranked by total marks (GPA breaks no ties:
-// equal totals share a merit position). Students without results for the exam go last, unranked.
+// One row per student in the class. Students are ranked by fewest failed subjects, then by total marks
+// (equal failed count and total share a merit position). Students without results for the exam go last, unranked.
 export function buildClassResultRows({ students, results, examName }) {
   const rows = students.map((student) => {
     const entries = results.filter((result) => result.studentId === student.id && result.examName === examName)
     const marksBySubject = Object.fromEntries(entries.map((entry) => [entry.subject, entry.marks]))
     const total = entries.reduce((sum, entry) => sum + Number(entry.marks), 0)
-    const gpa = entries.length ? computeGPA(entries.map((entry) => entry.grade)) : null
-    return { student, marksBySubject, total, gpa, hasResult: entries.length > 0, position: null }
+    const failedSubjects = new Set(entries.filter((entry) => entry.grade === 'F').map((entry) => entry.subject))
+    const failedCount = entries.filter((entry) => entry.grade === 'F').length
+    // Failing any subject means no GPA: it is shown as 'F'.
+    const gpa = !entries.length ? null : failedCount > 0 ? 'F' : computeGPA(entries.map((entry) => entry.grade))
+    return { student, marksBySubject, total, gpa, failedCount, failedSubjects, hasResult: entries.length > 0, position: null }
   })
 
-  const ranked = rows.filter((row) => row.hasResult).sort((a, b) => b.total - a.total || Number(a.student.roll) - Number(b.student.roll))
+  const ranked = rows.filter((row) => row.hasResult).sort((a, b) => a.failedCount - b.failedCount || b.total - a.total || Number(a.student.roll) - Number(b.student.roll))
   ranked.forEach((row, index) => {
-    row.position = index > 0 && row.total === ranked[index - 1].total ? ranked[index - 1].position : index + 1
+    row.position = index > 0 && row.total === ranked[index - 1].total && row.failedCount === ranked[index - 1].failedCount ? ranked[index - 1].position : index + 1
   })
 
   const unranked = rows.filter((row) => !row.hasResult).sort((a, b) => Number(a.student.roll) - Number(b.student.roll))
   return [...ranked, ...unranked]
+}
+
+export const FAIL_COLOR = [254, 202, 202]
+export const FAIL_COLOR_CSS = '#fecaca'
+
+export function formatRoll(roll) {
+  const text = String(roll ?? '').trim()
+  return /^\d$/.test(text) ? `0${text}` : text
+}
+
+export function formatGpa(gpa) {
+  if (gpa === null) return '-'
+  return typeof gpa === 'number' ? gpa.toFixed(2) : gpa
 }
 
 const SUBJECT_COLUMN_START = 3
@@ -34,7 +51,7 @@ const SUBJECT_COLUMN_WIDTH = 10
 const HEAD_PADDING = 4
 
 export function subjectHeading(subject) {
-  return subject.labelEn || subject.name
+  return subject.name
 }
 
 export function buildClassResultPdf({ madrasaName, className, examName, subjects, rows }) {
@@ -53,7 +70,7 @@ export function buildClassResultPdf({ madrasaName, className, examName, subjects
   doc.setFontSize(8)
   const headHeight = Math.max(
     12,
-    ...subjects.map((subject) => doc.getTextWidth(subjectHeading(subject)) + HEAD_PADDING),
+    ...subjects.map((subject) => renderBengaliLineRotated(subjectHeading(subject), [255, 255, 255]).heightMm + HEAD_PADDING),
   )
 
   const totalFullMarks = subjects.reduce((sum, subject) => sum + Number(subject.fullMarks || 0), 0)
@@ -74,11 +91,11 @@ export function buildClassResultPdf({ madrasaName, className, examName, subjects
     ],
     body: rows.map((row) => [
       row.position ? ordinal(row.position) : '-',
-      row.student.roll,
+      formatRoll(row.student.roll),
       row.student.name,
       ...subjects.map((subject) => row.marksBySubject[subject.name] ?? '-'),
       row.hasResult ? row.total : '-',
-      row.gpa === null ? '-' : row.gpa.toFixed(2),
+      formatGpa(row.gpa),
     ]),
     headStyles: { fillColor: THEME.green, textColor: 255, halign: 'left', valign: 'bottom', fontSize: 8, minCellHeight: headHeight },
     alternateRowStyles: { fillColor: THEME.paperTint },
@@ -86,16 +103,29 @@ export function buildClassResultPdf({ madrasaName, className, examName, subjects
     columnStyles: {
       ...Object.fromEntries(subjects.map((_, index) => [SUBJECT_COLUMN_START + index, { cellWidth: SUBJECT_COLUMN_WIDTH }])),
     },
+    didParseCell(data) {
+      if (data.section !== 'body') return
+      const row = rows[data.row.index]
+      const index = data.column.index - SUBJECT_COLUMN_START
+      const isFailedSubject = index >= 0 && index < subjects.length && row.failedSubjects.has(subjects[index].name)
+      const isFailedGpa = data.column.index === SUBJECT_COLUMN_START + subjects.length + 1 && row.gpa === 'F'
+      if (isFailedSubject || isFailedGpa) data.cell.styles.fillColor = FAIL_COLOR
+    },
     didDrawCell(data) {
       const index = data.column.index - SUBJECT_COLUMN_START
       if (data.section !== 'head' || index < 0 || index >= subjects.length) return
 
-      doc.setFont('helvetica', 'bold')
-      doc.setFontSize(8)
-      doc.setTextColor(255)
-      doc.text(subjectHeading(subjects[index]), data.cell.x + data.cell.width / 2 + 1.3, data.cell.y + data.cell.height - 2, {
-        angle: 90,
-      })
+      const image = renderBengaliLineRotated(subjectHeading(subjects[index]), [255, 255, 255])
+      doc.addImage(
+        image.dataUrl,
+        'PNG',
+        data.cell.x + (data.cell.width - image.widthMm) / 2,
+        data.cell.y + data.cell.height - image.heightMm - 1,
+        image.widthMm,
+        image.heightMm,
+        image.key,
+        'FAST',
+      )
     },
   })
 

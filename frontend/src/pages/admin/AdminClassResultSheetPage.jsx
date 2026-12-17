@@ -3,7 +3,8 @@ import { useAuth } from '../../context/AuthContext'
 import { useData } from '../../context/DataContext'
 import { getAllResults } from '../../services/backendApi'
 import { getMadrasaName } from '../../utils/institution'
-import { buildClassResultPdf, buildClassResultRows, ordinal, subjectHeading } from '../../utils/classResultSheet'
+import { loadBengaliFont } from '../../utils/bengaliText'
+import { FAIL_COLOR_CSS, buildClassResultPdf, buildClassResultRows, formatGpa, formatRoll, ordinal, subjectHeading } from '../../utils/classResultSheet'
 
 function AdminClassResultSheetPage() {
   const { token } = useAuth()
@@ -40,13 +41,15 @@ function AdminClassResultSheetPage() {
     setExamName('')
   }
 
-  function download() {
+  async function download() {
+    await loadBengaliFont()
     buildClassResultPdf({ madrasaName: getMadrasaName(settings), className, examName, subjects, rows }).save(
       `class-result-${className}-${examName}`.replace(/\s+/g, '-').toLowerCase() + '.pdf',
     )
   }
 
-  function print() {
+  async function print() {
+    await loadBengaliFont()
     const doc = buildClassResultPdf({ madrasaName: getMadrasaName(settings), className, examName, subjects, rows })
     doc.autoPrint()
     window.open(doc.output('bloburl'), '_blank')
@@ -118,13 +121,15 @@ function AdminClassResultSheetPage() {
                 {rows.map((row) => (
                   <tr key={row.student.id}>
                     <td>{row.position ? ordinal(row.position) : '-'}</td>
-                    <td>{row.student.roll}</td>
+                    <td>{formatRoll(row.student.roll)}</td>
                     <td>{row.student.name}</td>
                     {subjects.map((subject) => (
-                      <td key={subject.name}>{row.marksBySubject[subject.name] ?? '-'}</td>
+                      <td key={subject.name} style={row.failedSubjects.has(subject.name) ? { background: FAIL_COLOR_CSS } : undefined}>
+                        {row.marksBySubject[subject.name] ?? '-'}
+                      </td>
                     ))}
                     <td>{row.hasResult ? row.total : '-'}</td>
-                    <td>{row.gpa === null ? '-' : row.gpa.toFixed(2)}</td>
+                    <td style={row.gpa === 'F' ? { background: FAIL_COLOR_CSS } : undefined}>{formatGpa(row.gpa)}</td>
                   </tr>
                 ))}
               </tbody>

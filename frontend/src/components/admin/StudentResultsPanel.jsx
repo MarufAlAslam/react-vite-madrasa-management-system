@@ -6,16 +6,21 @@ import { useAuth } from '../../context/AuthContext'
 import { useConfirm } from '../../context/ConfirmContext'
 import { useData } from '../../context/DataContext'
 import { createResult, deleteResult, getAllResults, getResults, updateResult } from '../../services/backendApi'
-import { computeGPA, computeGrade } from '../../utils/grade'
+import { computeGPA, computeGrade, GRADE_POINTS, GRADE_SCALE } from '../../utils/grade'
+import { loadBengaliFont, renderBengaliLine } from '../../utils/bengaliText'
+import { FAIL_COLOR } from '../../utils/classResultSheet'
 import { getMadrasaName } from '../../utils/institution'
-import { drawDoubleBorder, imageUrlToCoverDataUrl, THEME } from '../../utils/pdf'
+import { drawDoubleBorder, fitContain, imageUrlToCoverDataUrl, imageUrlToInkDataUrl, THEME } from '../../utils/pdf'
 
 function StudentResultsPanel({ student }) {
   const { classes, exams, students, settings } = useData()
   const { token } = useAuth()
   const confirm = useConfirm()
 
-  const studentSubjects = classes.find((item) => item.className === student.className)?.subjects ?? []
+  const studentSubjects = useMemo(
+    () => classes.find((item) => item.className === student.className)?.subjects ?? [],
+    [classes, student.className],
+  )
   const classExams = useMemo(
     () =>
       exams
@@ -58,9 +63,15 @@ function StudentResultsPanel({ student }) {
         (max, entry) => (entry.updatedAt && (!max || entry.updatedAt > max) ? entry.updatedAt : max),
         null,
       )
-      return { examName: name, entries, publishedAt, updatedAt }
+      // Follow the class's subject order; subjects no longer in the class go last.
+      const orderOf = (entry) => {
+        const index = studentSubjects.findIndex((subject) => subject.name === entry.subject)
+        return index === -1 ? Infinity : index
+      }
+      const ordered = entries.slice().sort((a, b) => orderOf(a) - orderOf(b))
+      return { examName: name, entries: ordered, publishedAt, updatedAt }
     })
-  }, [results])
+  }, [results, studentSubjects])
 
   const examNameOptions = useMemo(() => {
     const names = classExams.map((exam) => exam.name)
@@ -174,12 +185,26 @@ function StudentResultsPanel({ student }) {
 
       drawDoubleBorder(doc, 14, 14, pageWidth - 28, 38)
 
+      await loadBengaliFont()
+
+      // Header text is kept left of the student photo (which starts at pageWidth - 40) so the two never overlap.
+      const headerLeft = 20
+      const headerRight = pageWidth - 44
+      const headerCenter = (headerLeft + headerRight) / 2
+      const headerWidth = headerRight - headerLeft
+
       doc.setFont('helvetica', 'bold')
       doc.setTextColor(...THEME.green)
-      doc.setFontSize(16)
-      doc.text(getMadrasaName(settings), pageWidth / 2, 26, { align: 'center' })
+      let nameFontSize = 14
+      doc.setFontSize(nameFontSize)
+      while (nameFontSize > 10 && doc.getTextWidth(getMadrasaName(settings)) > headerWidth) {
+        nameFontSize -= 0.5
+        doc.setFontSize(nameFontSize)
+      }
+      const nameLines = doc.splitTextToSize(getMadrasaName(settings), headerWidth)
+      doc.text(nameLines, headerCenter, nameLines.length > 1 ? 23 : 26, { align: 'center' })
       doc.setFontSize(12)
-      doc.text(`Result Sheet — ${group.examName}`, pageWidth / 2, 34, { align: 'center' })
+      doc.text(`Result Sheet — ${group.examName}`, headerCenter, 34, { align: 'center' })
 
       try {
         const photoDataUrl = await imageUrlToCoverDataUrl(student.photoUrl, 300, 300)
@@ -199,13 +224,14 @@ function StudentResultsPanel({ student }) {
         const fullMarks = studentSubjects.find((subject) => subject.name === entry.subject)?.fullMarks || 0
         return sum + fullMarks
       }, 0)
-      const gpa = computeGPA(group.entries.map((entry) => entry.grade))
+      const failed = group.entries.some((entry) => entry.grade === 'F')
+      const gpaText = failed ? 'F' : computeGPA(group.entries.map((entry) => entry.grade)).toFixed(2)
 
       autoTable(doc, {
         startY: 58,
         head: [['Subject', 'Marks Obtained', 'Full Marks', 'Grade']],
         body: group.entries.map((entry) => [
-          studentSubjects.find((subject) => subject.name === entry.subject)?.labelEn || entry.subject,
+          '', // subject name is drawn as a Bengali image in didDrawCell (jsPDF cannot shape Bengali)
           entry.marks,
           studentSubjects.find((subject) => subject.name === entry.subject)?.fullMarks ?? '-',
           entry.grade,
@@ -213,6 +239,25 @@ function StudentResultsPanel({ student }) {
         headStyles: { fillColor: THEME.green, textColor: 255 },
         alternateRowStyles: { fillColor: THEME.paperTint },
         styles: { textColor: THEME.ink, lineColor: THEME.gold, lineWidth: 0.2 },
+        didParseCell(data) {
+          if (data.section === 'body' && group.entries[data.row.index].grade === 'F') {
+            data.cell.styles.fillColor = FAIL_COLOR
+          }
+        },
+        didDrawCell(data) {
+          if (data.section !== 'body' || data.column.index !== 0) return
+          const image = renderBengaliLine(group.entries[data.row.index].subject, THEME.ink)
+          doc.addImage(
+            image.dataUrl,
+            'PNG',
+            data.cell.x + data.cell.padding('left'),
+            data.cell.y + data.cell.height / 2 + 1.3 - image.baselineMm,
+            image.widthMm,
+            image.heightMm,
+            image.key,
+            'FAST',
+          )
+        },
       })
 
       let meritText = 'Merit Position: -'
@@ -229,20 +274,70 @@ function StudentResultsPanel({ student }) {
         })
         const ranked = [...totalsByStudent.entries()].sort((a, b) => b[1] - a[1])
         const position = ranked.findIndex(([id]) => id === student.id) + 1
-        if (position > 0) meritText = `Merit Position: ${position} of ${ranked.length} (in class)`
+        if (position > 0) meritText = `Merit Position: ${position} of ${ranked.length}`
       } catch {
         // if the class-wide ranking can't be computed, still deliver the rest of the result sheet
       }
 
-      let y = doc.lastAutoTable.finalY + 10
+      const summaryTop = doc.lastAutoTable.finalY + 10
+      let y = summaryTop
       doc.setFont('helvetica', 'bold')
       doc.setFontSize(11)
       doc.setTextColor(...THEME.ink)
       doc.text(`Total Marks Obtained: ${totalObtained} / ${totalFullMarks}`, 20, y)
       y += 7
-      doc.text(`Final GPA: ${gpa.toFixed(2)}`, 20, y)
+      doc.text(`GPA Obtained: ${gpaText}`, 20, y)
       y += 7
       doc.text(meritText, 20, y)
+
+      // Grading system table: derived from GRADE_SCALE so it always matches how grades are computed.
+      const gradeRows = GRADE_SCALE.map((entry, index) => {
+        const upper = index === 0 ? 100 : GRADE_SCALE[index - 1].min - 1
+        return [`${entry.min} - ${upper}`, entry.grade, GRADE_POINTS[entry.grade].toFixed(2)]
+      })
+      const lowest = GRADE_SCALE[GRADE_SCALE.length - 1].min
+      gradeRows.push([`0 - ${lowest - 1}`, 'F', GRADE_POINTS.F.toFixed(2)])
+      autoTable(doc, {
+        startY: summaryTop - 4,
+        head: [['Marks (%)', 'Grade', 'Grade Point']],
+        body: gradeRows,
+        margin: { left: pageWidth - 20 - 62, right: 20 },
+        theme: 'grid',
+        headStyles: { fillColor: THEME.green, textColor: 255, fontSize: 7 },
+        alternateRowStyles: { fillColor: THEME.paperTint },
+        styles: { textColor: THEME.ink, lineColor: THEME.gold, lineWidth: 0.2, fontSize: 7, cellPadding: 1 },
+      })
+
+      // Signatures at the bottom of the page: guardian (blank) left, exam controller middle, principal right.
+      // The two from settings have their paper background removed so only the ink is drawn.
+      const pageHeight = doc.internal.pageSize.getHeight()
+      if (doc.lastAutoTable.finalY > pageHeight - 45) doc.addPage()
+      const signLineY = pageHeight - 22
+      const signWidth = 50
+      const loadSign = (url) => (url ? imageUrlToInkDataUrl(url).catch(() => null) : Promise.resolve(null))
+      const [examControllerSign, principalSign] = await Promise.all([
+        loadSign(settings?.examControllerSignUrl),
+        loadSign(settings?.principalSignUrl),
+      ])
+
+      const slots = [
+        { label: "Guardian's Signature", x: 20, sign: null },
+        { label: 'Exam Controller', x: (pageWidth - signWidth) / 2, sign: examControllerSign },
+        { label: 'Principal', x: pageWidth - 20 - signWidth, sign: principalSign },
+      ]
+      doc.setDrawColor(...THEME.ink)
+      doc.setLineWidth(0.3)
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(10)
+      doc.setTextColor(...THEME.ink)
+      slots.forEach(({ label, x, sign }) => {
+        if (sign) {
+          const size = fitContain(sign.aspectRatio, signWidth * 0.6, 10)
+          doc.addImage(sign.dataUrl, 'PNG', x + (signWidth - size.width) / 2, signLineY - 1 - size.height, size.width, size.height)
+        }
+        doc.line(x, signLineY, x + signWidth, signLineY)
+        doc.text(label, x + signWidth / 2, signLineY + 5, { align: 'center' })
+      })
 
       doc.save(
         `result-${student.name.replace(/\s+/g, '-').toLowerCase()}-${group.examName.replace(/\s+/g, '-').toLowerCase()}.pdf`,
