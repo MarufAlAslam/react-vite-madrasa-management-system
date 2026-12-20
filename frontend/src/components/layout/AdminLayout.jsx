@@ -44,6 +44,7 @@ function AdminLayout() {
         { to: '/admin/dashboard/students/list', label: 'Student List', show: !isTeacher },
         { to: '/admin/dashboard/results', label: 'Results', end: true, show: !isTeacher },
         { to: '/admin/dashboard/results/class', label: 'Class Result Sheet', show: !isTeacher },
+        { to: '/admin/dashboard/results/bulk', label: 'Bulk Result Sheets', show: !isTeacher },
       ],
     },
     {

@@ -20,6 +20,7 @@ import AdminFinancePage from './pages/admin/AdminFinancePage'
 import AdminGalleryPage from './pages/admin/AdminGalleryPage'
 import AdminLogsPage from './pages/admin/AdminLogsPage'
 import AdminOverviewPage from './pages/admin/AdminOverviewPage'
+import AdminBulkResultSheetsPage from './pages/admin/AdminBulkResultSheetsPage'
 import AdminClassResultSheetPage from './pages/admin/AdminClassResultSheetPage'
 import AdminSeatPlanPage from './pages/admin/AdminSeatPlanPage'
 import AdminResultsPage from './pages/admin/AdminResultsPage'
@@ -85,6 +86,7 @@ function App() {
                 <Route path="students/list" element={<AdminStudentListPage />} />
                 <Route path="results" element={<AdminResultsPage />} />
                 <Route path="results/class" element={<AdminClassResultSheetPage />} />
+                <Route path="results/bulk" element={<AdminBulkResultSheetsPage />} />
                 <Route path="students/:id" element={<AdminStudentDetailPage />} />
               </Route>
               <Route element={<RequireSuperAdmin />}>
